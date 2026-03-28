@@ -1,0 +1,290 @@
+# Production pipeline config for data-prep-sdk
+# Demonstrates all major sections and their production-grade settings.
+# Commented blocks are optional; uncomment and fill in as needed.
+
+# ---------------------------------------------------------------------------
+# Project metadata
+# ---------------------------------------------------------------------------
+project:
+  name: credit_portfolio_prep
+  version: "1.0.0"
+  environment: production
+  team: model_risk
+  data_domain: credit
+  regulatory_scope: IFRS9
+
+# ---------------------------------------------------------------------------
+# Per-run settings
+# ---------------------------------------------------------------------------
+run:
+  backend: spark             # 'pandas' (local) or 'spark' (cluster)
+  dry_run: false
+  # run_id is auto-generated (UUID4) unless set here for reproducibility
+
+# ---------------------------------------------------------------------------
+# Input sources
+# ---------------------------------------------------------------------------
+input:
+  sources:
+    - name: transactions
+      uri: s3://my-data-lake/raw/transactions/
+      format: parquet
+      partition_keys: [reporting_date]
+    - name: accounts
+      uri: s3://my-data-lake/raw/accounts/
+      format: parquet
+
+# ---------------------------------------------------------------------------
+# Schema (validates column presence, types, nullability)
+# ---------------------------------------------------------------------------
+schema_:
+  columns:
+    - name: account_id
+      dtype: str
+      nullable: false
+    - name: amount
+      dtype: float
+      nullable: false
+    - name: transaction_date
+      dtype: datetime
+      nullable: false
+    - name: product_code
+      dtype: str
+      nullable: true
+  enforce_column_order: false
+  fail_on_extra_columns: false
+
+# ---------------------------------------------------------------------------
+# Grain declaration (entity / period / frequency)
+# ---------------------------------------------------------------------------
+grain:
+  entity_keys: [account_id]
+  period_column: reporting_date
+  frequency: MS              # MS=month-start, D=daily, Q=quarterly
+  allow_duplicates: false
+  enforce_grain: true
+
+# ---------------------------------------------------------------------------
+# Time field config
+# ---------------------------------------------------------------------------
+time:
+  event_timestamp_col: transaction_date
+  reporting_date_col: reporting_date
+  snapshot_date_col: snapshot_date
+  tz: UTC
+  normalize_to_utc: true
+
+# ---------------------------------------------------------------------------
+# Join specifications
+# ---------------------------------------------------------------------------
+joins:
+  sources:
+    - name: accounts
+      join_type: left
+      left_keys: [account_id]
+      right_keys: [account_id]
+
+# ---------------------------------------------------------------------------
+# Filter specifications
+# ---------------------------------------------------------------------------
+filters:
+  expressions:
+    - column: amount
+      operator: ">"
+      value: 0
+    - column: product_code
+      operator: notnull
+      value: null
+
+# ---------------------------------------------------------------------------
+# Aggregation rules
+# ---------------------------------------------------------------------------
+aggregations:
+  groupby_keys: [account_id, reporting_date]
+  rules:
+    - source_column: amount
+      output_column: total_amount
+      function: sum
+    - source_column: amount
+      output_column: avg_amount
+      function: mean
+    - source_column: amount
+      output_column: txn_count
+      function: count
+    - source_column: amount
+      output_column: max_amount
+      function: max
+
+# ---------------------------------------------------------------------------
+# Panel builder (entity × period expansion)
+# ---------------------------------------------------------------------------
+panel:
+  entity_keys: [account_id]
+  period_column: reporting_date
+  frequency: MS
+  lag_columns: [total_amount, txn_count]
+  max_lag: 3
+  rolling_window: 3
+  generate_months_on_book: true
+  months_on_book_col: mob
+
+# ---------------------------------------------------------------------------
+# Snapshot / point-in-time
+# ---------------------------------------------------------------------------
+snapshot:
+  reporting_date_col: reporting_date
+  freeze_history: true
+
+# ---------------------------------------------------------------------------
+# Cohort
+# ---------------------------------------------------------------------------
+cohort:
+  origination_date_col: origination_date
+  cohort_window_months: 24
+  anchor_type: origination
+
+# ---------------------------------------------------------------------------
+# Survival / spell (for duration models)
+# ---------------------------------------------------------------------------
+survival:
+  entity_key: account_id
+  spell_start_col: account_open_date
+  spell_end_col: account_close_date
+  event_col: default_flag
+  event_value: 1
+  censoring_value: 0
+  duration_unit: months
+  output_mode: discrete_time_hazard_panel
+
+# ---------------------------------------------------------------------------
+# Time-series features
+# ---------------------------------------------------------------------------
+timeseries:
+  index_col: reporting_date
+  frequency: MS
+  lag_periods: [1, 2, 3, 6, 12]
+  rolling_windows: [3, 6, 12]
+  differencing_orders: [1]
+  growth_rate: true
+
+# ---------------------------------------------------------------------------
+# Compression (model-ready, deduplicated rows)
+# ---------------------------------------------------------------------------
+compression:
+  enabled: true
+  mode: feature_state        # exact_duplicate | feature_state | panel_state | spell_state | custom_grouping
+  groupby_keys: [account_id, reporting_date]
+  weight_type: freq_weight   # freq_weight | sample_weight
+  weight_column_name: weight
+  reconcile_after_compression: true
+
+# ---------------------------------------------------------------------------
+# Validation
+# ---------------------------------------------------------------------------
+validation:
+  enabled: true
+  engine: pandera            # pandera | great_expectations
+  depth: schema_and_data     # schema_only | schema_and_data | full
+  fail_on_error: true
+  fail_on_grain_duplicate: true
+  fail_on_time_gaps: false
+  reconciliation_tolerance: 0.001
+
+# ---------------------------------------------------------------------------
+# Lineage and audit
+# ---------------------------------------------------------------------------
+lineage:
+  trace_level: full          # minimal | standard | full
+  persist_step_logs: true
+  persist_preimage: true
+  persist_column_lineage: true
+  openlineage_enabled: false
+  # openlineage_transport_url: http://marquez:5000
+  # openlineage_namespace: my_company
+
+# ---------------------------------------------------------------------------
+# Partitioning
+# ---------------------------------------------------------------------------
+partitioning:
+  partition_keys: [reporting_date]
+  hive_style: true
+  repartition_on_write: 8
+
+# ---------------------------------------------------------------------------
+# Output
+# ---------------------------------------------------------------------------
+output:
+  base_uri: s3://my-data-lake/prepared/credit_portfolio_prep/
+  format: parquet
+  write_audit_bundle: true
+  write_lineage_manifest: true
+  write_compression_summary: true
+  write_validation_summary: true
+  write_version_manifest: true
+
+# ---------------------------------------------------------------------------
+# Data extension (incremental / append / upsert)
+# ---------------------------------------------------------------------------
+extension:
+  mode: upsert               # append_only | upsert | late_arriving | partition_replace
+  key_columns: [account_id, reporting_date]
+  watermark_column: reporting_date
+  allow_late_arrivals: true
+  late_arrival_policy: append_and_flag
+  journal_output_path: s3://my-data-lake/audit/extension_journals/
+
+# ---------------------------------------------------------------------------
+# Incremental processing
+# ---------------------------------------------------------------------------
+incremental:
+  enabled: true
+  idempotent: true
+  deduplicate_on_batch_id: true
+
+# ---------------------------------------------------------------------------
+# Rerun policy
+# ---------------------------------------------------------------------------
+rerun_policy:
+  default_mode: full
+  force_full_on_rule_change: true
+  force_full_on_join_change: true
+  force_full_on_schema_break: true
+  enable_partition_rerun: true
+
+# ---------------------------------------------------------------------------
+# Checkpointing
+# ---------------------------------------------------------------------------
+checkpointing:
+  enabled: true
+  store_path: s3://my-data-lake/checkpoints/credit_portfolio_prep/
+  store_backend: local
+
+# ---------------------------------------------------------------------------
+# Version control
+# ---------------------------------------------------------------------------
+version_control:
+  enabled: true
+  engine_type: manual_snapshot
+  tag_on_release: true
+  capture_snapshot_reference: true
+  compare_on_extension: true
+  persist_version_manifest: true
+  release_tag_pattern: "release-{run_id}"
+
+# ---------------------------------------------------------------------------
+# Release management
+# ---------------------------------------------------------------------------
+release_management:
+  auto_tag: false
+  approval_required: true
+  release_tag_template: "v{version}-{env}"
+
+# ---------------------------------------------------------------------------
+# Version compare policy
+# ---------------------------------------------------------------------------
+compare_policy:
+  materiality_threshold_pct: 0.01
+  compare_schema: true
+  compare_row_count: true
+  compare_control_totals: true
+  control_total_columns: [total_amount, txn_count]

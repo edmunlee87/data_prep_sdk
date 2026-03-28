@@ -1,0 +1,20 @@
+[
+  {
+    "dataset_id": "out",
+    "version_id": "v-out",
+    "uri": "store/out/v-out/data.parquet",
+    "run_id": "test-linear-run",
+    "row_count": 10,
+    "schema_signature": "abc123",
+    "timestamp": "2026-01-01T00:02:01+00:00"
+  },
+  {
+    "dataset_id": "out",
+    "version_id": "v-out",
+    "uri": "store/out/v-out/data.parquet",
+    "run_id": "test-linear-run",
+    "row_count": 10,
+    "schema_signature": "abc123",
+    "timestamp": "2026-01-01T00:02:02+00:00"
+  }
+]

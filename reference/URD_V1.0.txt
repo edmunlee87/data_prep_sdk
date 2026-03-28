@@ -1,0 +1,2419 @@
+DATA PREP SDK
+USER REQUIREMENTS DOCUMENT (URD)
+Reuse-First, Regulatory-Grade, MCP-Ready, Cursor-Development Version
+Version: 1.0
+Status: Draft for implementation
+Primary target: Cursor-based package development, later exposable as MCP tools for Google ADK
+Secondary targets: direct Python SDK, CLI, API, notebook usage, batch pipeline usage
+1.	EXECUTIVE SUMMARY 
+The Data Prep SDK is a reusable enterprise package for preparing regulatory-grade datasets across transactional, panel, time series, snapshot, cohort, and survival paradigms. It must work as a standalone package first, then be cleanly wrappable into MCP tools for agentic workflows. The design must be reuse-first: use mature open-source libraries for generic dataframe, validation, time-series, survival, partitioning, and lineage-adjacent functionality, while building only the thin layer that is domain-specific, audit-specific, regulatory-specific, and agent/MCP-specific. pandas and PySpark should be the primary dataframe engines, PyArrow should be the preferred columnar and partition-aware data interchange layer, Pandera should be the primary lightweight schema validator, Great Expectations should remain optional for richer validation artifacts, lifelines and PyDTS should be leveraged for survival-related support, tsfresh and sktime should be reused where time-series capability is needed, and OpenLineage concepts should be considered for generic lineage interoperability. 
+A core mandatory feature is modeling-oriented data compression through aggregation plus a sample or frequency weight column. This is important to reduce file size and memory pressure for iterative model fitting. The SDK must support compressed datasets for downstream estimators that accept weights, including scikit-learn estimators with sample_weight, statsmodels GLM with freq_weights or var_weights, and Spark ML estimators exposing weightCol. 
+2.	BUSINESS CONTEXT 
+The package is intended for regulatory model development and related use cases such as IFRS 9 ECL, Basel, stress testing, monitoring, validation replication, and reporting dataset preparation. In these use cases, the package must prioritize deterministic execution, auditability, recoverable pre-image, reproducibility, reconciliation, partition-aware performance, and explainability over convenience-only abstractions. The package is not intended to replace pandas, Spark, or survival/time-series libraries; it is intended to orchestrate and harden them for regulated model development. pandas and Spark already provide native groupby and aggregation behavior, Pandera already provides dataframe validation APIs including PySpark-related support, and OpenLineage already defines an open standard around jobs, runs, and datasets, so the SDK should not duplicate those generic capabilities. 
+3.	PRODUCT VISION 
+The Data Prep SDK shall be the standard reusable package for:
+preparing model-ready datasets,
+preparing validation-ready datasets,
+rolling data up or down across entity levels,
+constructing panel and survival-ready datasets,
+building time-aware and hierarchy-aware features,
+capturing pre-image and audit trails for material transformations,
+compressing repeated rows into weighted modeling tables,
+and serving as a clean backend for future MCP tools exposed to Google ADK.
+4.	OBJECTIVES 
+The SDK shall:
+4.1 operate as a normal Python package without MCP or ADK dependencies.
+4.2 expose stable internal contracts that can later be wrapped as MCP tools.
+4.3 support pandas for local work and PySpark for large-scale distributed work. pandas documents standard split-apply-combine grouping, while PySpark provides groupBy for aggregation on distributed DataFrames. 
+4.4 support PyArrow-backed partition-aware storage access and columnar serialization where appropriate. Arrow datasets support querying across data split into multiple files, and partitioning schemes such as Hive-style partitioning are documented. 
+4.5 support regulatory traceability, pre-image recovery, reconciliation, and repeatability.
+4.6 support transactional, panel, time series, survival, snapshot, and cohort preparation.
+4.7 support aggregation and roll-up to account, facility, customer, group, product, subsegment, market, and portfolio levels.
+4.8 support sample-weight and frequency-weight dataset compression for modeling.
+4.9 support config-driven, testable, Cursor-friendly implementation.
+5.	OUT OF SCOPE 
+The SDK is not the primary package for:
+model training,
+model selection,
+model evaluation,
+document rendering,
+workflow orchestration,
+human approval routing,
+knowledge graph persistence,
+LLM endpoint management,
+or UI rendering.
+Integration hooks should exist, but those concerns belong in adjacent packages.
+6.	DESIGN PRINCIPLES 
+6.1 Reuse first
+Use mature open-source packages whenever a generic capability already exists. Pandera provides validation for dataframe-like objects and documents support for PySpark-related workflows. Great Expectations provides Expectations, validation workflows, validation results, and Data Docs. lifelines provides a full survival analysis library. tsfresh automatically calculates many time-series features. sktime provides a unified framework for multiple time-series learning tasks. Featuretools provides automated feature engineering for relational and temporal data. Woodwork provides logical types and semantic tags. pyjanitor provides a readable cleaning API over pandas. 
+6.2 Build only the thin control layer
+Custom code should focus on regulatory contracts, audit trail, pre-image, reconciliation, run manifests, compression rules, partition policy, typed status objects, and MCP-ready wrappers.
+6.3 Deterministic by default
+Same inputs, config, code version, and package version must produce the same outputs, subject to backend determinism constraints.
+6.4 Explainable by default
+Every material aggregation and reshape step must be attributable to source rows or recoverable source references.
+6.5 Partition-aware by default
+The design must assume large partitioned datasets are normal, not exceptional. Arrow datasets and partitioning schemes should be leveraged where useful, and Spark partition management must be configurable. 
+6.6 Backend-aware
+The user-facing API should be logically consistent across pandas and PySpark, but backend-specific behavior must be made explicit rather than hidden.
+6.7 Agent-ready
+Outputs must be structured, typed, and serializable so that agentic systems can safely consume them.
+7.	TARGET USERS 
+Primary users:
+model developers,
+model validators,
+risk analysts,
+data engineers,
+regulatory reporting analysts.
+Secondary users:
+agent developers,
+MCP tool callers,
+Jupyter notebook users,
+CLI users,
+FastAPI service consumers.
+8.	SUPPORTED DATA PARADIGMS 
+8.1 Transactional data
+Raw event-level records such as repayments, delinquency events, utilization changes, write-off events, collections actions, recoveries, or transactional cashflows.
+8.2 Panel data
+Entity-period repeated observations, balanced or unbalanced.
+8.3 Time series data
+Portfolio, subsegment, or macro time series.
+8.4 Survival and spell data
+Discrete-time or spell-based frames for hazard or survival modeling. lifelines covers general survival analysis and censoring-aware workflows, and PyDTS is specifically aimed at discrete-time survival analysis with competing risks, model fitting, evaluation, and simulation. 
+8.5 Snapshot and cohort data
+Point-in-time extracts aligned to reporting dates, origination dates, or cohort anchors.
+8.6 Hierarchical data
+Data that must move between transaction, account, customer, portfolio, and other business hierarchies.
+9.	MANDATORY OPEN-SOURCE REUSE STACK 
+9.1 Core dataframe engines
+Mandatory:
+pandas
+pyspark
+pyarrow
+Rationale: pandas and Spark are the primary dataframe engines, and Arrow supports datasets split across multiple files and explicit partitioning layouts. 
+9.2 Validation
+Default:
+pandera
+Optional:
+great_expectations
+Rationale: Pandera offers flexible and expressive dataframe validation and documents PySpark-related support, while Great Expectations provides Expectations, validation results, and Data Docs, which can be useful but heavier. 
+9.3 Survival and hazard support
+Default:
+lifelines
+Optional but strongly recommended for discrete-time hazard:
+pydts
+Rationale: lifelines is a complete survival analysis library, and PyDTS is specifically designed for discrete-time survival analysis with competing risks. 
+9.4 Time-series support
+Optional:
+tsfresh
+sktime
+Rationale: tsfresh automatically calculates many time-series features and also documents rolling or forecasting use cases, while sktime provides a unified framework for time-series tasks. 
+9.5 Relational and typed feature semantics
+Optional:
+featuretools
+woodwork
+Rationale: Featuretools supports automated feature engineering for relational and temporal data, and Woodwork adds logical types and semantic tags to DataFrames. 
+9.6 Data cleaning convenience layer
+Optional:
+pyjanitor
+Rationale: pyjanitor provides a clean user-friendly API for extending pandas with readable cleaning functions. 
+9.7 Lineage interoperability
+Optional alignment:
+openlineage
+Rationale: OpenLineage is an open standard for lineage data collection and documents Spark integration using OpenLineageSparkListener. 
+10.	WHAT THE SDK MUST BUILD ITSELF 
+The SDK must implement the following instead of relying on generic libraries:
+10.1 regulatory configuration contracts.
+10.2 dataset grain contracts and hierarchy contracts.
+10.3 aggregation pre-image capture and recoverable lineage.
+10.4 reconciliation reports.
+10.5 dataset manifests, run manifests, and output fingerprints.
+10.6 compression policies and weight-column generation logic.
+10.7 survival spell business-rule construction specific to the institution’s portfolios.
+10.8 subsegment and temporal-regime propagation logic.
+10.9 partition policy abstraction and execution policy abstraction.
+10.10 stable status objects, warning objects, and exception objects for SDK, API, and MCP use.
+10.11 deterministic packaging of outputs for downstream model packages.
+11.	FUNCTIONAL SCOPE 
+11.1 Ingestion and standardization
+The SDK shall support ingestion from pandas DataFrames, Spark DataFrames, local files, and partitioned columnar datasets. It shall standardize column names, data types, timestamp columns, key columns, and metadata such as dataset name, extraction timestamp, source system, and reporting date.
+11.2 Grain management
+The SDK shall require explicit declaration and validation of dataset grain, including entity keys, time keys, and event keys. It shall detect duplicates at grain, missing grain components, and conflicting grains.
+11.3 Reshaping
+The SDK shall support wide-to-long, long-to-wide, event-to-panel, event-to-snapshot, snapshot-to-panel, panel-to-survival, and hierarchical bridge transformations.
+11.4 Aggregation and roll-up
+The SDK shall support config-driven roll-up from lower grain to higher grain using standard aggregation functions. pandas and Spark native grouping must be the execution base rather than custom engines. 
+11.5 Temporal features
+The SDK shall support lag, lead, rolling windows, expanding windows, trailing counts, period-over-period changes, months-on-book, age-on-book, recency features, and calendar alignment.
+11.6 Survival and spell preparation
+The SDK shall support spell construction, duration calculation, censoring flags, event flags, discrete-time survival rows, and recurrent-spell support. lifelines and PyDTS compatibility must be considered in data contracts. 
+11.7 Hierarchy management
+The SDK shall support movement across transaction, account, facility, customer, segment, market, and portfolio levels.
+11.8 Validation hooks
+The SDK shall support schema validation, null checks, uniqueness checks, referential checks, continuity checks, reconciliation checks, and custom domain checks. Pandera should be the default embedded validation layer. Great Expectations may be used when richer documented validation artifacts are required. 
+11.9 Compression for modeling
+The SDK shall support grouping repeated or equivalent rows into a compressed dataset with a weight column to reduce file size and memory requirements.
+12.	COMPRESSION AND SAMPLE-WEIGHT REQUIREMENTS 
+12.1 Objective
+Compression shall reduce row count for modeling while preserving equivalence or acceptable approximation under documented methodology rules.
+12.2 Mandatory compression modes
+The SDK shall support:
+exact duplicate compression,
+feature-state compression,
+panel-state compression,
+spell-state compression,
+custom grouping compression.
+12.3 Output columns
+A compressed dataset shall contain:
+compressed predictor columns,
+target or target representation,
+sample_weight or freq_weight,
+source row count,
+compression rule identifier,
+source lineage reference,
+reconciliation metadata.
+12.4 Downstream compatibility
+The documentation must state that compressed datasets are valid only when the downstream learner supports weighted fitting or a mathematically equivalent grouped-data fitting approach. scikit-learn LogisticRegression documents sample_weight, statsmodels GLM documents freq_weights and var_weights, and Spark ML logistic regression exposes weightCol. 
+12.5 Governance outputs for compression
+Each compression run shall produce:
+original row count,
+compressed row count,
+compression ratio,
+grouping keys used,
+aggregation logic used,
+weight column definition,
+reconciliation result,
+warning flags where equivalence is not guaranteed.
+13.	TRACEABILITY, PRE-IMAGE, AND AUDIT REQUIREMENTS 
+13.1 Material transformation logging
+For each material step, the SDK shall log:
+step id,
+step name,
+input dataset id,
+output dataset id,
+timestamp,
+backend,
+parameters,
+config reference,
+code version,
+row count before,
+row count after,
+warning list,
+error list if failed.
+13.2 Aggregation pre-image
+For each material aggregation, the SDK shall preserve:
+grouping keys,
+source row count,
+source row identifiers or recoverable lineage references,
+filter logic,
+null handling logic,
+weighting logic if any.
+13.3 Audit bundle
+Each run shall produce an audit bundle containing:
+run manifest,
+input manifest,
+output manifest,
+schema snapshots,
+transformation log,
+reconciliation summary,
+partition summary,
+warning summary,
+error summary,
+hashes or fingerprints.
+13.4 Recoverability levels
+The SDK shall support configurable trace levels:
+minimal,
+standard,
+full,
+regulatory_critical.
+14.	PERFORMANCE AND PARTITION REQUIREMENTS 
+14.1 Partition-aware operation
+The SDK must assume data may be stored in partitioned layouts. Arrow documents Hive-style and directory-based partitioning, and Arrow datasets support querying across multi-file collections. 
+14.2 Spark controls
+The SDK shall expose configuration for:
+partition keys,
+repartition count,
+coalesce count,
+sort within partition,
+cache/persist hints,
+broadcast hints where relevant,
+memory-sensitive mode.
+14.3 pandas controls
+The SDK shall expose safeguards for:
+chunked loading where possible,
+memory-friendly type standardization,
+optional categorical conversion,
+optional Arrow-backed handoff.
+14.4 Output partitioning
+The SDK shall support partitioned output writes by configurable keys such as reporting month, market, portfolio, model family, or scenario.
+15.	DATA VALIDATION REQUIREMENTS 
+15.1 Schema validation
+Must validate required columns, types, nullability, and allowed values.
+15.2 Grain validation
+Must validate uniqueness at declared grain.
+15.3 Reconciliation validation
+Must validate totals before and after transformations where applicable.
+15.4 Time validation
+Must validate period continuity, missing periods, duplicate periods, and invalid future dates when constrained.
+15.5 Hierarchy validation
+Must validate that required mapping keys exist and join coverage is acceptable.
+15.6 Validation engines
+Pandera shall be the default runtime schema engine. Great Expectations may be integrated for projects needing richer validation artifacts and expectation-style documentation. 
+16.	TIME-SERIES PREPARATION REQUIREMENTS 
+16.1 Native support
+The SDK shall support time index normalization, resampling, lagging, differencing, rolling features, growth rates, and calendar alignment using pandas or Spark.
+16.2 Optional reusable packages
+Where systematic time-series feature extraction is helpful, tsfresh may be used. Where standardized forecasting or time-series ML structures are useful, sktime may be used. tsfresh documents automatic extraction of many time-series characteristics, and sktime documents a unified interface for multiple time-series learning tasks. 
+17.	SURVIVAL AND SPELL PREPARATION REQUIREMENTS 
+17.1 Spell construction
+The SDK shall allow business-rule-driven definition of spell start, spell end, event, censoring, competing risk, and recurrent-spell logic.
+17.2 Output modes
+The SDK shall support:
+entity-spell summary output,
+discrete-time hazard panel output,
+event history output,
+censoring summary output.
+17.3 Package alignment
+The data contracts should be compatible with lifelines for general survival workflows and optionally with PyDTS for discrete-time competing-risk workflows. 
+18.	RELATIONAL AND TYPED FEATURE SUPPORT 
+18.1 Relationship-aware feature prep
+For multi-table relational feature engineering, the SDK may optionally integrate Featuretools rather than creating a new relational feature engine. Featuretools documents Deep Feature Synthesis for relational and temporal data. 
+18.2 Typed metadata
+Where useful, the SDK may optionally use Woodwork to attach logical types and semantic tags to DataFrames so that business meaning can travel with the data. 
+19.	PACKAGE INTERFACES 
+19.1 Python SDK
+The package shall expose class-based and function-based APIs.
+19.2 CLI
+The package shall provide CLI entrypoints for declarative execution from config files.
+19.3 API
+The package shall be easy to wrap with FastAPI or equivalent service layers.
+19.4 MCP readiness
+The package shall define stable input and output contracts that can later be wrapped as MCP tools.
+20.	MCP CANDIDATE TOOLS 
+The following functions should be designed to be MCP-exposable later:
+profile_dataset
+validate_dataset
+standardize_dataset
+build_panel_dataset
+build_snapshot_dataset
+build_survival_dataset
+aggregate_transactions
+rollup_dataset
+generate_temporal_features
+compress_for_modeling
+trace_preimage
+reconcile_dataset
+write_partitioned_output
+21.	OUTPUT ARTIFACTS 
+Each successful run shall be able to produce:
+prepared dataset,
+schema snapshot,
+run manifest,
+transformation log,
+validation summary,
+reconciliation summary,
+compression summary if applicable,
+partition summary,
+warning log,
+error log if failed,
+output fingerprint.
+22.	NON-FUNCTIONAL REQUIREMENTS 
+22.1 Reliability
+The SDK must fail loudly on invalid configuration, invalid grain, or unrecoverable transformation errors.
+22.2 Reproducibility
+All runs must be reproducible from config, code version, package version, and input references.
+22.3 Explainability
+Every material derived dataset must be explainable back to source data.
+22.4 Extensibility
+The architecture must allow new backends, new data paradigms, and new domain rules to be added without changing the entire core.
+22.5 Security
+The package must work in restricted enterprise environments and must not assume internet connectivity at runtime.
+22.6 Testability
+All public logic must be unit-testable and integration-testable.
+23.	CURSOR DEVELOPMENT REQUIREMENTS 
+23.1 Cursor-friendly implementation style
+The codebase must be organized into small, well-named modules so Cursor can reason about files without huge context windows.
+23.2 Config-first design
+Behavior must be driven by explicit config and typed contracts, not hidden defaults scattered in code.
+23.3 Type hints
+All public functions, public methods, and dataclasses/pydantic models shall be fully type hinted.
+23.4 Clear contracts
+SDK inputs and outputs shall use typed request and response objects wherever practical.
+23.5 Small files, shallow responsibilities
+Each module should have a narrow responsibility to improve maintainability and LLM-assisted editing quality.
+23.6 Deterministic tests
+Tests must use fixed seeds and small deterministic fixtures.
+23.7 No reinvention of dataframe kernels
+Cursor implementation must wrap pandas, Spark, Arrow, and validation libraries rather than recreating their low-level mechanics.
+24.	RECOMMENDED PACKAGE STRUCTURE 
+data_prep_sdk/
+pyproject.toml
+README.md
+src/data_prep_sdk/
+init.py
+version.py
+contracts/
+init.py
+enums.py
+common_models.py
+dataset_models.py
+key_models.py
+validation_models.py
+aggregation_models.py
+compression_models.py
+lineage_models.py
+execution_models.py
+response_models.py
+config/
+init.py
+loader.py
+merger.py
+validator.py
+defaults.py
+backends/
+init.py
+base.py
+pandas_backend.py
+spark_backend.py
+arrow_utils.py
+ingest/
+init.py
+readers.py
+writers.py
+schema_standardizer.py
+metadata_capture.py
+validate/
+init.py
+pandera_adapter.py
+gx_adapter.py
+grain_checks.py
+continuity_checks.py
+reconciliation_checks.py
+transform/
+init.py
+reshape.py
+joins.py
+filters.py
+temporal.py
+hierarchy.py
+arrays.py
+aggregate/
+init.py
+groupby_engine.py
+rollup.py
+weighted_agg.py
+compression.py
+panel/
+init.py
+panel_builder.py
+snapshot_builder.py
+cohort_builder.py
+survival/
+init.py
+spell_builder.py
+hazard_panel_builder.py
+censoring.py
+pydts_adapter.py
+lifelines_adapter.py
+timeseries/
+init.py
+ts_alignment.py
+ts_features.py
+tsfresh_adapter.py
+sktime_adapter.py
+lineage/
+init.py
+preimage.py
+manifests.py
+fingerprints.py
+openlineage_adapter.py
+execution/
+init.py
+runner.py
+statuses.py
+exceptions.py
+metrics.py
+api/
+init.py
+schemas.py
+mcp_wrappers.py
+service_wrappers.py
+cli/
+init.py
+main.py
+tests/
+unit/
+integration/
+fixtures/
+docs/
+notebooks/
+25.	MODULE RESPONSIBILITIES 
+25.1 contracts
+All typed models, enums, request objects, response objects.
+25.2 config
+Config load, merge, override, and validation logic.
+25.3 backends
+Unified abstraction over pandas and Spark execution.
+25.4 ingest
+Reading, writing, schema standardization, metadata capture.
+25.5 validate
+Pandera and optional GX integration plus grain and reconciliation checks.
+25.6 transform
+Reshape, joins, temporal features, hierarchy operations, array operations.
+25.7 aggregate
+All roll-up, groupby, weighted aggregation, and compression logic.
+25.8 panel
+Panel, cohort, and snapshot dataset builders.
+25.9 survival
+Spell and hazard data builders plus optional package adapters.
+25.10 timeseries
+Alignment and optional adapters to tsfresh and sktime.
+25.11 lineage
+Pre-image capture, manifests, fingerprints, optional OpenLineage mapping.
+25.12 execution
+Run orchestration, structured statuses, metrics, exceptions.
+25.13 api
+MCP wrappers and service wrappers.
+25.14 cli
+Declarative command-line execution.
+26.	CONFIGURATION REQUIREMENTS 
+The SDK shall support declarative config covering:
+dataset metadata,
+input sources,
+backend selection,
+keys and grain,
+time fields,
+filters,
+joins,
+aggregation rules,
+window feature rules,
+hierarchy rules,
+panel rules,
+survival rules,
+compression rules,
+validation rules,
+lineage trace level,
+partition strategy,
+output layout.
+27.	EXAMPLE CONFIG SECTIONS 
+The config model should support sections conceptually like:
+project
+run
+input
+schema
+grain
+time
+joins
+filters
+aggregations
+panel
+survival
+timeseries
+compression
+validation
+lineage
+partitioning
+output
+28.	STATUS OBJECT REQUIREMENTS 
+Every major SDK action should return a structured status object with fields like:
+success,
+status_code,
+message,
+warnings,
+errors,
+input_manifest_ref,
+output_manifest_ref,
+lineage_ref,
+metrics,
+artifacts.
+29.	TEST REQUIREMENTS 
+29.1 Unit tests
+Every public module must have unit tests.
+29.2 Integration tests
+At least one integration path must exist for:
+transactional to account rollup,
+transactional to customer rollup,
+snapshot to panel,
+event history to survival panel,
+compression with weight generation,
+pandas backend,
+spark backend.
+29.3 Reconciliation tests
+Compression and aggregation tests must check totals and row counts.
+29.4 Backend parity tests
+Where feasible, the same config should produce equivalent pandas and Spark outputs on the same fixture data.
+30.	ACCEPTANCE CRITERIA 
+The package shall be accepted when all of the following are true:
+30.1 It supports transactional, panel, time series, snapshot, and survival data preparation.
+30.2 It supports roll-up across multiple hierarchy levels.
+30.3 It supports both pandas and PySpark.
+30.4 It uses mature open-source packages rather than reimplementing generic dataframe, validation, or survival/time-series mechanics. This includes pandas, PySpark, PyArrow, Pandera, and optionally lifelines, PyDTS, tsfresh, sktime, Featuretools, Woodwork, pyjanitor, and Great Expectations as appropriate. 
+30.5 It supports modeling compression with sample_weight or freq_weight.
+30.6 It produces audit and lineage artifacts for material steps.
+30.7 It supports partition-aware I/O and execution.
+30.8 It is structured so selected functions can later be exposed as MCP tools for Google ADK.
+31.	IMPLEMENTATION PRIORITY 
+Phase 1:
+contracts, config, pandas backend, basic Spark backend, ingestion, validation, aggregation, compression, lineage, CLI.
+Phase 2:
+panel builders, snapshot builders, survival builders, reconciliation packs, output manifests, API wrappers.
+Phase 3:
+optional adapters for lifelines, PyDTS, tsfresh, sktime, Featuretools, Woodwork, OpenLineage, Great Expectations.
+32.	FINAL POSITIONING 
+The Data Prep SDK shall be positioned as:
+“A regulatory-grade data preparation orchestration package that reuses proven open-source dataframe, validation, survival, time-series, and partitioning libraries, while adding the institution-specific layer for hierarchy-aware roll-up, temporal and subsegment integration, traceability, pre-image, reconciliation, modeling compression with weights, and later MCP exposure for agentic workflows.”
+In my view, this is the strongest design because it keeps the package serious and maintainable: generic compute comes from community-tested packages, while your team focuses on the hard part that actually matters in regulated modeling, namely auditability, reproducibility, compression governance, and deterministic packaging for downstream model workflows. 
+I can next convert this into a Cursor-ready technical spec with function inventory, class skeletons, and a starter pyproject.toml.
+In text copiable format full, comprehensive, detailed and future proof sdk URD 
+Thought for 27s
+DATA PREP SDK
+USER REQUIREMENTS DOCUMENT (URD)
+Full, Comprehensive, Detailed, Future-Proof, Reuse-First, Regulatory-Grade, MCP-Ready
+Document Version: 1.0
+Document Status: Draft for implementation
+Primary Use: Cursor-based SDK development
+Secondary Uses: Python SDK, CLI, API, Jupyter, batch pipeline, future MCP tool exposure for Google ADK
+======================================================================
+1.	DOCUMENT PURPOSE
+====================================================================== 
+This document defines the full user requirements for a reusable Data Prep SDK intended for regulatory-grade model development and related analytical workflows. The SDK must support standalone package usage first, while being architected so that selected capabilities can later be exposed as MCP tools for Google ADK without redesigning the core package.
+The SDK must be reuse-first. It must leverage mature open-source packages for generic dataframe operations, partition-aware dataset handling, validation, survival analysis, and time-series utilities, while custom development should focus on regulatory controls, pre-image, lineage, reconciliation, run manifests, compression rules, execution policies, and stable interfaces for SDK/API/MCP use. pandas provides the standard groupby split-apply-combine workflow, PySpark provides distributed groupBy aggregation, Pandera provides dataframe validation including PySpark support, Apache Arrow provides a universal columnar format with dataset and partitioning support, lifelines is a complete survival analysis library, tsfresh automatically calculates many time-series characteristics, sktime is built for time-series machine learning including panel structures, Featuretools targets relational and temporal feature engineering, Woodwork provides logical types and semantic tags, pyjanitor extends pandas with readable data-cleaning functions, and OpenLineage integrates with Spark through SparkListener. 
+A mandatory feature of this SDK is dataset compression for modeling through aggregation plus a weight column, so that repeated or equivalent records can be collapsed to reduce row count, file size, and memory usage. This aligns with standard weighted fitting interfaces available in common modeling libraries. 
+======================================================================
+2. BUSINESS CONTEXT
+The SDK is intended for regulated modeling and analytics use cases such as IFRS 9 ECL, Basel, stress testing, credit risk modeling, validation replication, monitoring, and reporting dataset preparation. In these contexts, data preparation is not just ETL. It must also be deterministic, auditable, explainable, traceable back to source records, and robust under repeated regulatory review. The package must therefore prioritize reproducibility, pre-image recoverability, reconciliation, execution traceability, and stable packaging over convenience-only abstractions.
+The SDK is not intended to replace pandas, PySpark, Arrow, Pandera, lifelines, tsfresh, sktime, Featuretools, or OpenLineage. Those packages already solve many generic compute and metadata problems. The Data Prep SDK should instead act as the enterprise control layer above them, standardizing data prep behavior for regulated model development and future agentic workflows. pandas and PySpark already expose native grouping and aggregation primitives, Arrow already supports partitioned datasets, and OpenLineage already defines lineage collection patterns for Spark. 
+======================================================================
+3. PRODUCT VISION
+The Data Prep SDK shall be the standard reusable enterprise package for:
+preparing model-ready datasets,
+preparing validation-ready datasets,
+preparing monitoring-ready and reporting-ready datasets,
+rolling data up and down across business hierarchies,
+constructing panel, time-series, cohort, snapshot, and survival-ready data structures,
+compressing repeated rows into weighted modeling tables,
+capturing pre-image and audit trail for material transformations,
+standardizing backend execution across pandas and PySpark,
+and acting as a clean backend for future MCP tools and agentic workflows.
+======================================================================
+4. PRIMARY OBJECTIVES
+4.1 The SDK shall operate as a normal Python package without requiring MCP, ADK, or workflow-orchestrator dependencies.
+4.2 The SDK shall expose stable, typed internal contracts that can later be wrapped as MCP tools.
+4.3 The SDK shall support both pandas and PySpark as first-class execution backends. pandas supports row-oriented groupby split-apply-combine workflows, while PySpark supports distributed groupBy aggregation. 
+4.4 The SDK shall support Arrow-compatible dataset access and partition-aware handling for efficient multi-file, partitioned columnar storage. Arrow datasets support querying data split across multiple files, and Arrow partitioning supports schemes such as HivePartitioning and DirectoryPartitioning. 
+4.5 The SDK shall support regulatory-grade traceability, reconciliation, pre-image recovery, and reproducibility.
+4.6 The SDK shall support transactional, panel, time series, snapshot, cohort, and survival data preparation.
+4.7 The SDK shall support aggregation and roll-up across multiple business levels such as transaction, account, facility, customer, group, product, subsegment, market, and portfolio.
+4.8 The SDK shall support compression into weighted modeling datasets to reduce memory and file size.
+4.9 The SDK shall be designed for Cursor-friendly development, with modular files, typed interfaces, and narrow file responsibilities.
+======================================================================
+5. SCOPE
+5.1 In Scope
+The SDK shall cover:
+data ingestion abstraction,
+schema standardization,
+grain declaration and validation,
+transactional data preparation,
+panel and longitudinal preparation,
+time-series preparation,
+snapshot and cohort preparation,
+survival and spell preparation,
+multi-level hierarchy roll-up,
+window and temporal feature construction,
+compression and weight generation,
+validation hooks,
+audit bundle generation,
+pre-image and lineage capture,
+partition-aware reads and writes,
+config-driven execution,
+structured run statuses,
+SDK/CLI/API usage,
+MCP-readiness for future exposure.
+5.2 Out of Scope
+The SDK is not the primary package for:
+model training,
+model selection,
+model evaluation,
+artifact rendering,
+workflow orchestration,
+human approval routing,
+LLM endpoint management,
+knowledge graph persistence,
+or user interface rendering.
+Integration hooks should exist, but ownership should sit in adjacent packages.
+======================================================================
+6. DESIGN PRINCIPLES
+6.1 Reuse-First Principle
+The SDK must reuse mature packages wherever generic capability already exists. Pandera provides validation for dataframe-like objects and documents PySpark DataFrame support. lifelines provides a complete survival analysis library with multiple censoring modes. tsfresh automatically calculates many time-series characteristics. sktime is designed for time-series machine learning and supports panel and related data types. Featuretools targets automated feature engineering on relational and temporal datasets. Woodwork provides logical types and semantic tags for DataFrames. pyjanitor extends pandas with readable cleaning operations. OpenLineage integrates with Spark through SparkListener. 
+6.2 Thin Enterprise Control Layer
+Custom implementation shall focus on:
+regulatory contracts,
+pre-image and lineage,
+reconciliation,
+compression governance,
+run manifests,
+stable status and exception objects,
+partition and execution policy abstraction,
+institution-specific spell rules,
+subsegment and regime propagation,
+and MCP-ready wrappers.
+6.3 Deterministic by Default
+Given the same inputs, configuration, package version, and logic version, the SDK should produce equivalent outputs, subject to backend determinism constraints.
+6.4 Explainable by Default
+Every material aggregation, filter, join, reshape, and transformation must be attributable to source data or to recoverable lineage pointers.
+6.5 Partition-Aware by Default
+The SDK must assume large partitioned datasets are normal. Partition strategy must be explicit, configurable, and auditable. Arrow documents that partitioning can accelerate queries by touching only relevant partitions. 
+6.6 Backend-Aware, Not Backend-Hiding
+The user-facing API should be logically similar across pandas and PySpark, but backend-specific constraints and capabilities must remain visible and documented.
+6.7 Agent-Ready
+All major inputs and outputs should be serializable, typed, stable, and safe for future machine-calling contexts.
+======================================================================
+7. TARGET USERS
+Primary users:
+model developers,
+model validators,
+risk analysts,
+data engineers,
+regulatory reporting analysts.
+Secondary users:
+agent developers,
+MCP tool callers,
+Jupyter users,
+CLI users,
+service and API consumers.
+======================================================================
+8. SUPPORTED DATA PARADIGMS
+8.1 Transactional Data
+The SDK shall support raw event-level datasets such as repayments, delinquency events, utilization changes, write-off events, cure events, recoveries, collections events, balance movements, and transaction histories.
+Required capabilities include:
+event ordering,
+deduplication,
+windowing,
+event-type grouping,
+recency and frequency features,
+aggregation to account/customer/portfolio levels,
+event-to-snapshot conversion,
+event-to-panel conversion,
+event-to-survival conversion.
+8.2 Panel / Longitudinal Data
+The SDK shall support repeated entity-period observations for balanced and unbalanced panels.
+Required capabilities include:
+entity-period key enforcement,
+lag and lead generation,
+missing-period detection,
+as-of joins,
+rolling windows,
+trailing windows,
+period alignment,
+subsegment propagation,
+vintage and age-on-book derivation.
+8.3 Time Series Data
+The SDK shall support univariate and multivariate time series for portfolio, segment, subsegment, market, or macroeconomic series.
+Required capabilities include:
+time index normalization,
+resampling,
+lagging,
+differencing,
+rolling statistics,
+growth-rate features,
+scenario alignment,
+calendar alignment,
+train-validation-holdout preparation,
+optional systematic feature extraction through tsfresh,
+optional structured time-series workflows through sktime. tsfresh documents automatic calculation of many time-series characteristics, and sktime is designed for time-series ML including panel data contexts. 
+8.4 Survival / Spell Data
+The SDK shall support discrete-time and spell-based survival preparation for reduced-form hazard, cure, and related event-history use cases.
+Required capabilities include:
+spell id creation,
+spell start and end rules,
+censoring logic,
+event flags,
+recurrent spell support,
+time-varying covariate alignment,
+discrete-time hazard panel generation,
+competing-risk flags where required,
+duration bucketing. lifelines documents support for right, left, and interval censoring, and PyDTS is specifically designed for discrete-time survival analysis with competing risks, model fitting, evaluation, and simulation. 
+8.5 Snapshot and Cohort Data
+The SDK shall support point-in-time and cohort-based extracts aligned to reporting dates, origination dates, historical cutoffs, or lookback windows.
+Required capabilities include:
+reporting-date anchoring,
+cohort-date generation,
+historical reconstruction,
+origination versus reporting alignment,
+frozen-snapshot construction,
+cohort window expansion.
+8.6 Hierarchical and Multi-Level Data
+The SDK shall support data movement across:
+transaction,
+account,
+facility,
+customer,
+group,
+product,
+subsegment,
+market,
+portfolio.
+Required capabilities include:
+roll-up,
+drill-down,
+hierarchy-aware joins,
+cross-level attribute propagation,
+multi-key aggregation,
+reconciliation across hierarchy levels.
+======================================================================
+9. MANDATORY REUSE STACK
+9.1 Core DataFrame and Columnar Layer
+Mandatory:
+pandas,
+pyspark,
+pyarrow.
+Rationale:
+pandas supports standard dataframe grouping and local-scale manipulation. PySpark supports distributed groupBy aggregation. Arrow provides a universal columnar format and dataset abstraction for partitioned multi-file querying and in-memory interchange. 
+9.2 Validation Layer
+Default:
+pandera.
+Optional:
+great_expectations.
+Rationale:
+Pandera provides a flexible API for validating dataframe-like objects and documents support for PySpark DataFrames through the pyspark extra. 
+9.3 Survival Layer
+Default:
+lifelines.
+Optional but strongly recommended for discrete-time hazard:
+pydts.
+Rationale:
+lifelines is a complete survival analysis library written in pure Python. PyDTS is designed for discrete-time survival analysis with competing risks. 
+9.4 Time-Series Layer
+Optional:
+tsfresh,
+sktime.
+Rationale:
+tsfresh automatically calculates many time-series features and supports feature relevance workflows. sktime is designed for time-series machine learning and covers panel/time-indexed structures. 
+9.5 Relational Feature Layer
+Optional:
+featuretools,
+woodwork.
+Rationale:
+Featuretools performs automated feature engineering on relational and temporal datasets. Woodwork attaches logical types and semantic tags to DataFrame columns. 
+9.6 Cleaning Convenience Layer
+Optional:
+pyjanitor.
+Rationale:
+pyjanitor provides a clean user-friendly API for extending pandas with readable data-cleaning functions. 
+9.7 Lineage Interoperability Layer
+Optional alignment:
+openlineage.
+Rationale:
+OpenLineage integrates with Spark by implementing SparkListener and collecting job and dataset metadata. 
+======================================================================
+10. WHAT THE SDK MUST BUILD ITSELF
+The SDK shall not try to become a new pandas, new Spark, new survival package, or new validation framework.
+The SDK must build and own:
+10.1 regulatory configuration contracts.
+10.2 grain contracts and hierarchy contracts.
+10.3 run manifests and output fingerprints.
+10.4 aggregation pre-image capture.
+10.5 recoverable lineage and source slice references.
+10.6 reconciliation reports and control totals.
+10.7 compression policies and weight generation logic.
+10.8 institution-specific spell construction and temporal rules.
+10.9 subsegment and policy-regime propagation logic.
+10.10 execution policy abstraction and partition policy abstraction.
+10.11 stable request, response, status, warning, and exception objects.
+10.12 MCP-ready tool wrapper interfaces.
+10.13 audit bundle packaging for regulatory review.
+======================================================================
+11. FUNCTIONAL REQUIREMENTS
+11.1 Ingestion and Standardization
+The SDK shall support reading from:
+pandas DataFrame,
+PySpark DataFrame,
+parquet,
+csv,
+Arrow dataset abstractions,
+local file systems,
+S3-compatible storage where available in the environment.
+The SDK shall support standardization of:
+column names,
+data types,
+timestamp and date columns,
+null markers,
+categorical normalization,
+schema signatures,
+dataset metadata.
+Each loaded dataset must have metadata capture for:
+dataset id,
+dataset name,
+source system,
+extraction timestamp,
+reporting date if applicable,
+schema signature,
+backend type,
+partition metadata where relevant.
+11.2 Key and Grain Management
+The SDK shall support explicit declaration and validation of:
+entity keys,
+event keys,
+time keys,
+effective dates,
+reporting dates,
+origination dates,
+spell ids,
+aggregation grain,
+partition keys.
+The SDK shall detect:
+duplicate rows at declared grain,
+missing grain components,
+conflicting or overlapping grain definitions,
+invalid one-to-many joins where one-to-one is required,
+time index collisions.
+11.3 Reshaping
+The SDK shall support:
+wide-to-long,
+long-to-wide,
+event-to-panel,
+event-to-snapshot,
+snapshot-to-panel,
+transaction-to-hierarchy summaries,
+panel-to-survival,
+survival-to-summary,
+array explode / collapse where backend permits.
+11.4 Aggregation and Roll-Up
+The SDK shall support config-driven aggregation using native pandas and PySpark grouping primitives. pandas groupby supports splitting, applying, and combining results, and PySpark groupBy supports aggregation on grouped DataFrames. 
+Supported aggregation types shall include:
+sum,
+mean,
+weighted mean,
+min,
+max,
+count,
+distinct count,
+first,
+last,
+latest non-null,
+earliest date,
+latest date,
+percentile where backend supports it,
+custom expression aggregations,
+conditional aggregations,
+array aggregations where relevant.
+11.5 Temporal Feature Construction
+The SDK shall support:
+lag features,
+lead features,
+rolling windows,
+expanding windows,
+trailing counts,
+trailing sums,
+moving averages,
+momentum features,
+period-over-period changes,
+months-on-book,
+age-on-book,
+recency metrics,
+year-over-year and quarter-over-quarter changes,
+reporting-calendar alignment,
+month-end normalization.
+11.6 Survival / Spell Preparation
+The SDK shall support:
+spell segmentation,
+spell id generation,
+spell start/end rules,
+event logic,
+censoring rules,
+duration unit selection,
+duration bucketing,
+recurrent spells,
+competing event flags,
+time-varying covariate alignment,
+hazard panel construction.
+The SDK shall allow duration in:
+days,
+weeks,
+months,
+quarters.
+The SDK shall provide output structures compatible with general lifelines workflows and optionally with PyDTS discrete-time use cases. 
+11.7 Subsegment and Temporal Regime Integration
+The SDK shall support static or time-varying assignment of:
+product segment,
+subsegment,
+market,
+geography,
+booking center,
+risk band,
+policy regime,
+calendar regime,
+seasonality markers,
+macro regime,
+business-specific cohort type.
+11.8 Arrays and Nested Structures
+Where the backend supports it, the SDK shall support:
+explode array/list fields,
+collect lists during aggregation,
+derive features from nested structures,
+flatten nested columns for downstream modeling,
+retain audit references for nested transformations.
+11.9 Validation Hooks
+The SDK shall expose inline validation hooks for:
+schema checks,
+null checks,
+type checks,
+allowed-value checks,
+grain checks,
+uniqueness checks,
+referential checks,
+continuity checks,
+control total checks,
+reconciliation checks,
+basic domain rules.
+Pandera shall be the default validation engine. Optional integration with Great Expectations may be provided for projects needing heavier validation artifacts. Pandera documents support for PySpark DataFrames with the pyspark extra. 
+======================================================================
+12. COMPRESSION AND SAMPLE-WEIGHT REQUIREMENTS
+12.1 Objective
+The SDK must support dataset compression for modeling by grouping repeated or equivalent records into a smaller dataset and generating a weight column. This is required to reduce file size, lower memory pressure, and improve iterative model-fitting feasibility.
+12.2 Mandatory Compression Modes
+The SDK shall support:
+exact duplicate compression,
+feature-state compression,
+panel-state compression,
+spell-state compression,
+custom grouping compression.
+12.3 Compression Keys
+Compression must allow config-driven grouping on combinations of:
+target variable,
+binned features,
+WOE-transformed features,
+duration bucket,
+segment,
+subsegment,
+time bucket,
+scenario id,
+cohort,
+reporting date,
+other stable modeling state columns.
+12.4 Compression Output Structure
+A compressed dataset shall include:
+compressed features,
+target or target representation,
+sample_weight or freq_weight,
+source_row_count,
+compression_rule_id,
+grouping_keys_used,
+lineage reference,
+reconciliation metadata.
+12.5 Governance Outputs
+Each compression run must emit:
+original row count,
+compressed row count,
+compression ratio,
+grouping keys used,
+aggregation logic used,
+weight definition,
+reconciliation status,
+warning flags where lossless equivalence is not guaranteed.
+12.6 Pre-Image Requirement for Compression
+Compressed outputs must be attributable to original records via:
+exact row ids, or
+stored source slices, or
+recoverable lineage pointers and filter/group specifications.
+12.7 Downstream Compatibility Note
+The SDK documentation must clearly state that compressed datasets are valid only where downstream algorithms support weighted fitting or mathematically equivalent grouped-data fitting. The SDK itself need not train models, but it must generate outputs suitable for downstream weighted estimators.
+======================================================================
+13. TRACEABILITY, PRE-IMAGE, AND AUDIT REQUIREMENTS
+13.1 Transformation Log
+Every material transformation must log:
+step_id,
+step_name,
+step_type,
+timestamp,
+backend,
+input_dataset_id,
+output_dataset_id,
+parameters,
+config reference,
+package version,
+function version,
+row_count_before,
+row_count_after,
+warnings,
+errors if failed.
+13.2 Aggregation Pre-Image
+Every material aggregation must preserve:
+grouping keys,
+source row count,
+source row ids or recoverable lineage reference,
+applied filters,
+null handling rule,
+weighting rule where used,
+join source references where relevant.
+13.3 Audit Bundle
+Each run shall be able to produce an audit bundle containing:
+run manifest,
+input manifest,
+output manifest,
+schema snapshots,
+transformation log,
+validation summary,
+reconciliation summary,
+compression summary where applicable,
+partition summary,
+warnings,
+errors,
+fingerprints or hashes.
+13.4 Trace Levels
+The SDK shall support configurable trace levels:
+minimal,
+standard,
+full,
+regulatory_critical.
+13.5 Regulatory-Critical Mode
+In regulatory_critical mode, the SDK should persist enough metadata and lineage to reconstruct or justify each material derived dataset under audit or model validation review.
+======================================================================
+14. PERFORMANCE, PARTITIONING, AND STORAGE REQUIREMENTS
+14.1 Partition-Aware Dataset Handling
+The SDK must treat partitioning as a first-class concept. Arrow dataset documentation states that datasets can query across multiple files and that partitioning can accelerate filtered access; Arrow also documents HivePartitioning and DirectoryPartitioning. 
+14.2 Spark Execution Controls
+The SDK shall support config for:
+repartitioning,
+coalescing,
+partition keys,
+sort within partition,
+cache or persist hints,
+broadcast join hints where useful,
+memory-sensitive mode,
+skew-awareness flags.
+14.3 pandas Execution Controls
+The SDK shall support config for:
+lightweight type optimization,
+optional categorical casting,
+batch-safe transformations where applicable,
+Arrow handoff where useful,
+guardrails for large local data operations.
+14.4 Output Partitioning
+The SDK shall support partitioned writes by keys such as:
+reporting month,
+market,
+portfolio,
+segment,
+scenario,
+model family.
+14.5 Storage Formats
+The SDK should be optimized primarily for columnar output such as Parquet-compatible workflows, while still allowing CSV and other simpler exports when needed for interoperability.
+======================================================================
+15. VALIDATION REQUIREMENTS
+15.1 Schema Validation
+The SDK must validate:
+required columns,
+column types,
+nullable behavior,
+basic allowed values,
+date fields,
+target-field presence where applicable.
+15.2 Grain Validation
+The SDK must validate declared uniqueness at grain and flag violations.
+15.3 Referential Validation
+The SDK must validate hierarchy and lookup joins where defined as mandatory.
+15.4 Time Validation
+The SDK must validate:
+duplicate periods,
+missing periods where continuity is required,
+invalid date orderings,
+out-of-scope future dates where restricted.
+15.5 Reconciliation Validation
+The SDK must support:
+row-count reconciliation,
+sum reconciliation,
+balance reconciliation,
+exposure reconciliation,
+target-count reconciliation,
+control totals before and after transformations.
+15.6 Validation Engine Strategy
+Pandera shall be the default embedded validation layer because it provides runtime validation for dataframe-like objects and documents direct validation for PySpark DataFrames. 
+======================================================================
+16. TIME-SERIES REQUIREMENTS
+16.1 Native Time-Series Support
+The SDK shall support:
+index normalization,
+resampling,
+lagging,
+differencing,
+rolling summaries,
+growth rates,
+calendar alignment,
+train-validation-test slicing.
+16.2 Optional Reusable Time-Series Packages
+The SDK may optionally integrate:
+tsfresh for systematic time-series feature extraction,
+sktime for structured time-series learning workflows.
+tsfresh documents automatic extraction of many time-series characteristics, and sktime documents time-series ML support including panel-like data types. 
+======================================================================
+17. SURVIVAL AND SPELL REQUIREMENTS
+17.1 Spell Construction
+The SDK shall support configurable rules for:
+spell entry,
+spell continuation,
+spell break,
+spell termination,
+event occurrence,
+censoring,
+competing events,
+recurrent spells.
+17.2 Output Modes
+The SDK shall support:
+entity-spell summary tables,
+discrete-time hazard panel tables,
+event-history outputs,
+censoring summary outputs.
+17.3 Package Alignment
+The SDK should prepare data in a way that aligns with lifelines for general survival workflows and optionally with PyDTS for discrete-time competing-risk workflows. lifelines documents support for multiple censoring modes and models, while PyDTS targets discrete-time survival analysis with competing risks. 
+======================================================================
+18. RELATIONAL AND TYPED FEATURE SUPPORT
+18.1 Relational Feature Engineering
+Where beneficial, the SDK may optionally leverage Featuretools instead of building a custom relational feature engine. Featuretools documents Deep Feature Synthesis for relational and temporal data. 
+18.2 Typed Metadata
+Where useful for richer contracts or downstream automation, the SDK may leverage Woodwork logical types and semantic tags. Woodwork documents that each column can carry physical type, logical type, and semantic tags. 
+======================================================================
+19. INTERFACES
+19.1 Python SDK Interface
+The package shall provide class-based and function-based APIs for direct use in Python.
+19.2 CLI Interface
+The package shall provide CLI entrypoints for config-driven execution.
+19.3 API Interface
+The package shall be easily wrappable into FastAPI or similar service layers.
+19.4 MCP Readiness
+The package shall define stable request and response contracts so that selected functions can later be exposed as MCP tools for Google ADK.
+======================================================================
+20. MCP CANDIDATE TOOLS
+The following capabilities should be implemented so that they can later be wrapped as MCP tools:
+profile_dataset
+validate_dataset
+standardize_dataset
+aggregate_transactions
+rollup_dataset
+build_panel_dataset
+build_snapshot_dataset
+build_cohort_dataset
+build_survival_dataset
+generate_temporal_features
+compress_for_modeling
+trace_preimage
+reconcile_dataset
+write_partitioned_output
+======================================================================
+21. REQUIRED OUTPUT ARTIFACTS
+Each successful run shall be able to produce:
+prepared dataset,
+schema snapshot,
+run manifest,
+transformation log,
+validation summary,
+reconciliation summary,
+compression summary if applicable,
+partition summary,
+warnings log,
+error log if failed,
+output fingerprint.
+Optional persisted artifacts may include:
+critical intermediate snapshots,
+selected source-slice extracts,
+survival spell summaries,
+cohort-window summaries,
+control-total extracts.
+======================================================================
+22. NON-FUNCTIONAL REQUIREMENTS
+22.1 Reliability
+The SDK must fail loudly and clearly on invalid config, invalid grain, non-reconciling transformations, or unsupported backend operations.
+22.2 Reproducibility
+All outputs must be reproducible from input references, package version, code version, and configuration.
+22.3 Explainability
+All material transformations must be understandable to model developers, validators, auditors, and regulators.
+22.4 Extensibility
+The architecture must allow:
+new transformation modules,
+new validation rules,
+new hierarchy structures,
+new time-series adapters,
+new survival adapters,
+new API wrappers,
+new MCP wrappers.
+22.5 Security and Enterprise Suitability
+The SDK must work in internet-restricted enterprise environments and should not assume runtime access to public services.
+22.6 Observability
+The SDK should expose structured statuses, execution metrics, warnings, and artifact references.
+22.7 Testability
+All public logic must be unit-testable and integration-testable.
+======================================================================
+23. CURSOR DEVELOPMENT REQUIREMENTS
+23.1 Modular Code Layout
+Files must be small and responsibility-focused so Cursor can reason over them without excessive context.
+23.2 Config-First Behavior
+Business behavior must be driven by explicit config and typed contracts, not hardcoded assumptions.
+23.3 Full Type Hints
+All public functions, classes, methods, dataclasses, and pydantic-style models must be fully typed.
+23.4 Stable Contracts
+Inputs and outputs should use typed models wherever practical.
+23.5 Narrow File Responsibility
+Each module should own one clear concern only.
+23.6 Deterministic Fixtures
+Tests should use fixed seeds and deterministic fixture data.
+23.7 Reuse Instead of Reimplementation
+Cursor development must wrap pandas, PySpark, Arrow, Pandera, and other mature libraries rather than rebuilding their low-level behavior.
+======================================================================
+24. RECOMMENDED PACKAGE STRUCTURE
+data_prep_sdk/
+pyproject.toml
+README.md
+src/data_prep_sdk/
+init.py
+version.py
+contracts/
+init.py
+enums.py
+common_models.py
+dataset_models.py
+key_models.py
+validation_models.py
+aggregation_models.py
+compression_models.py
+lineage_models.py
+execution_models.py
+response_models.py
+config/
+init.py
+loader.py
+merger.py
+validator.py
+defaults.py
+backends/
+init.py
+base.py
+pandas_backend.py
+spark_backend.py
+arrow_utils.py
+ingest/
+init.py
+readers.py
+writers.py
+schema_standardizer.py
+metadata_capture.py
+validate/
+init.py
+pandera_adapter.py
+gx_adapter.py
+grain_checks.py
+continuity_checks.py
+reconciliation_checks.py
+transform/
+init.py
+reshape.py
+joins.py
+filters.py
+temporal.py
+hierarchy.py
+arrays.py
+aggregate/
+init.py
+groupby_engine.py
+rollup.py
+weighted_agg.py
+compression.py
+panel/
+init.py
+panel_builder.py
+snapshot_builder.py
+cohort_builder.py
+survival/
+init.py
+spell_builder.py
+hazard_panel_builder.py
+censoring.py
+pydts_adapter.py
+lifelines_adapter.py
+timeseries/
+init.py
+ts_alignment.py
+ts_features.py
+tsfresh_adapter.py
+sktime_adapter.py
+lineage/
+init.py
+preimage.py
+manifests.py
+fingerprints.py
+openlineage_adapter.py
+execution/
+init.py
+runner.py
+statuses.py
+exceptions.py
+metrics.py
+api/
+init.py
+schemas.py
+mcp_wrappers.py
+service_wrappers.py
+cli/
+init.py
+main.py
+tests/
+unit/
+integration/
+fixtures/
+docs/
+notebooks/
+======================================================================
+25. MODULE RESPONSIBILITIES
+contracts:
+typed contracts, enums, request and response models.
+config:
+config loading, merging, validation, defaults.
+backends:
+backend abstraction for pandas, PySpark, Arrow-related helpers.
+ingest:
+readers, writers, metadata capture, schema normalization.
+validate:
+Pandera integration, optional GX integration, grain checks, continuity checks, reconciliation checks.
+transform:
+filters, joins, reshape logic, hierarchy propagation, temporal transforms, arrays.
+aggregate:
+groupby orchestration, roll-up, weighted aggregation, compression.
+panel:
+panel construction, snapshot construction, cohort construction.
+survival:
+spell construction, censoring, hazard panel generation, optional lifelines and PyDTS adapters.
+timeseries:
+alignment, resampling, feature extraction, optional tsfresh and sktime adapters.
+lineage:
+pre-image, manifests, fingerprints, optional OpenLineage mapping.
+execution:
+runners, statuses, exceptions, metrics.
+api:
+service wrappers and MCP wrappers.
+cli:
+command line entrypoints.
+======================================================================
+26. CONFIGURATION REQUIREMENTS
+The SDK shall support declarative configuration for:
+project metadata,
+run metadata,
+input sources,
+schema rules,
+grain rules,
+time fields,
+joins,
+filters,
+aggregations,
+panel rules,
+snapshot rules,
+cohort rules,
+survival rules,
+compression rules,
+validation rules,
+trace level,
+partition strategy,
+output layout,
+backend selection,
+runtime overrides.
+Suggested top-level config sections:
+project
+run
+input
+schema
+grain
+time
+joins
+filters
+aggregations
+panel
+snapshot
+cohort
+survival
+timeseries
+compression
+validation
+lineage
+partitioning
+output
+======================================================================
+27. STATUS OBJECT REQUIREMENTS
+Every major SDK action should return a structured status object containing, at minimum:
+success,
+status_code,
+message,
+warnings,
+errors,
+input_manifest_ref,
+output_manifest_ref,
+lineage_ref,
+metrics,
+artifact_refs.
+======================================================================
+28. TEST REQUIREMENTS
+28.1 Unit Tests
+Every public module must have unit tests.
+28.2 Integration Tests
+There must be end-to-end tests for:
+transactional to account rollup,
+transactional to customer rollup,
+snapshot to panel,
+event history to survival panel,
+compression with weight generation,
+pandas execution,
+PySpark execution.
+28.3 Reconciliation Tests
+Compression and aggregation tests must reconcile:
+row counts,
+control totals,
+group counts,
+selected business measures.
+28.4 Backend Parity Tests
+Where feasible, the same config should produce equivalent pandas and PySpark outputs on the same controlled fixture data.
+======================================================================
+29. ACCEPTANCE CRITERIA
+The SDK shall be accepted when:
+29.1 It supports transactional, panel, time series, snapshot, cohort, and survival data preparation.
+29.2 It supports hierarchy-aware roll-up across multiple business levels.
+29.3 It supports both pandas and PySpark.
+29.4 It reuses mature open-source packages rather than reimplementing generic dataframe, validation, time-series, or survival mechanics. This includes pandas, PySpark, PyArrow, Pandera, and optional integrations with lifelines, PyDTS, tsfresh, sktime, Featuretools, Woodwork, pyjanitor, and OpenLineage where appropriate. 
+29.5 It supports modeling compression with sample_weight or freq_weight.
+29.6 It produces audit and lineage artifacts for material steps.
+29.7 It supports partition-aware processing and output.
+29.8 It is structured so selected capabilities can later be exposed as MCP tools for Google ADK.
+======================================================================
+30. IMPLEMENTATION PRIORITY
+Phase 1:
+contracts, config, pandas backend, basic Spark backend, ingestion, validation, aggregation, compression, lineage, CLI.
+Phase 2:
+panel builders, snapshot builders, cohort builders, survival builders, reconciliation packs, output manifests, API wrappers.
+Phase 3:
+optional adapters for lifelines, PyDTS, tsfresh, sktime, Featuretools, Woodwork, pyjanitor, OpenLineage, and optional heavier validation integrations.
+======================================================================
+31. FUTURE-PROOFING REQUIREMENTS
+31.1 The SDK must not hardcode one modeling use case only. It must remain general enough to support credit risk, stress testing, monitoring, validation replication, and future analytical workloads.
+31.2 The SDK must not bind itself tightly to one execution environment only. It should support local notebook usage, batch execution, service exposure, and future agent/tool wrappers.
+31.3 The SDK must keep backend abstraction clean enough that future adapters could be added without redesigning the business contracts.
+31.4 The SDK must support incremental addition of:
+new hierarchy rules,
+new regime rules,
+new survival constructs,
+new validation packs,
+new MCP tools,
+new run artifact types.
+31.5 The SDK must keep audit, lineage, and compression governance central, since those are the areas most likely to matter under regulatory challenge.
+======================================================================
+32. FINAL POSITIONING
+The Data Prep SDK shall be positioned as:
+“A regulatory-grade, reuse-first data preparation orchestration package that standardizes transactional, panel, time-series, cohort, snapshot, and survival data preparation across pandas and PySpark, while adding enterprise controls for hierarchy-aware roll-up, temporal and subsegment integration, traceability, pre-image, reconciliation, partition-aware execution, modeling compression with weights, and future MCP exposure for agentic workflows.”
+In my view, this is the right design because it avoids bloating the package into a second copy of pandas or Spark. Instead, it uses proven open-source building blocks for generic operations and focuses your team’s effort on the parts that actually create value in a regulated modeling environment: deterministic data contracts, auditability, compression governance, lineage, reconciliation, and safe machine-callable interfaces. 
+Next, I can turn this into a Cursor-ready technical spec with package skeleton, detailed function inventory, typed model list, and starter pyproject.toml.
+Support data lineage and data extension and rerun aggregation and compression. Data extension is important when comes to incremental data 
+Thought for 17s
+Below is a copiable URD addendum to insert into the full SDK URD.
+DATA PREP SDK
+URD ADDENDUM
+DATA LINEAGE, DATA EXTENSION, INCREMENTAL PROCESSING, AND RERUNABLE AGGREGATION / COMPRESSION
+======================================================================
+33. DATA LINEAGE REQUIREMENTS
+33.1 Objective
+The SDK shall provide end-to-end data lineage so that every material dataset, transformation, aggregation, compression step, rerun, and extension event can be traced across source, intermediate, and output layers. This is a hard requirement for regulatory-grade model development, monitoring, validation replication, and audit review.
+33.2 Lineage Scope
+The SDK shall support lineage across:
+source dataset level,
+partition level,
+file level where available,
+record slice level where feasible,
+transformation step level,
+aggregation level,
+compression level,
+rerun level,
+incremental extension batch level,
+output artifact level.
+33.3 Mandatory Lineage Entities
+The lineage model shall include at minimum:
+dataset_id,
+dataset_version_id,
+dataset_logical_name,
+dataset_physical_location,
+schema_signature,
+partition_spec,
+run_id,
+step_id,
+step_type,
+parent_dataset_ids,
+child_dataset_ids,
+input_snapshot_ref,
+output_snapshot_ref,
+transformation_parameters,
+aggregation_rule_id,
+compression_rule_id,
+extension_batch_id,
+rerun_reason_code,
+created_timestamp,
+created_by_context.
+33.4 Column-Level and Rule-Level Lineage
+Where practical, the SDK shall support column-level derivation metadata, including:
+source columns used,
+derived column name,
+derivation rule reference,
+window rule reference,
+aggregation rule reference,
+join source reference,
+null handling rule,
+filter reference.
+This does not require building a full custom lineage graph database, but it does require enough metadata to reconstruct how a dataset or feature was derived.
+33.5 OpenLineage Alignment
+For Spark-based execution, the SDK should support optional interoperability with OpenLineage concepts and Spark integration rather than inventing a separate generic lineage standard. OpenLineage’s Spark integration uses SparkListener and extracts input/output datasets and job metadata from Spark events and logical plans. 
+33.6 SDK-Native Regulatory Lineage
+Even if OpenLineage is used, the SDK shall still maintain its own regulatory lineage layer because generic job lineage is not enough for:
+aggregation pre-image,
+compression pre-image,
+business-rule-specific spell construction,
+regulatory reconciliation,
+rerun justification,
+incremental extension explainability.
+33.7 Lineage Outputs
+Each run shall produce lineage artifacts including:
+lineage manifest,
+dataset dependency map,
+step dependency map,
+aggregation lineage table,
+compression lineage table,
+extension lineage table,
+rerun lineage table,
+traceability summary.
+======================================================================
+34. DATA EXTENSION REQUIREMENTS
+34.1 Objective
+The SDK shall support data extension as a first-class capability. Data extension refers to appending, merging, upserting, backfilling, or otherwise incorporating new incremental data into an existing prepared dataset, lineage chain, aggregate table, panel, survival frame, or compressed modeling table without forcing unnecessary full recomputation.
+34.2 Why Data Extension Is Mandatory
+Data extension is critical because regulatory and analytical datasets are often updated incrementally by:
+new reporting periods,
+late-arriving transactions,
+backfilled historical corrections,
+segment remapping updates,
+restated balances,
+policy or stage corrections,
+new cohorts,
+new scenarios,
+new spell continuations or event outcomes.
+The SDK must therefore support incremental extension patterns safely and audibly.
+34.3 Supported Extension Types
+The SDK shall support at least the following extension modes:
+append-only extension,
+upsert extension,
+late-arriving data extension,
+backfill extension,
+restate-and-recompute extension,
+partition replacement extension,
+cohort extension,
+scenario extension,
+survival spell continuation extension,
+panel period extension.
+34.4 Extension-Aware Dataset Contracts
+Prepared datasets must carry enough metadata to support future extension, including:
+current watermark,
+max business date,
+max reporting date,
+max event timestamp,
+loaded partitions,
+processed batch ids,
+processed commit ids where available,
+schema version,
+extension policy,
+rerun policy.
+34.5 Extension Policy Modes
+The SDK shall support configurable extension policies such as:
+append_if_new,
+upsert_on_key,
+replace_partition,
+rebuild_affected_partitions_only,
+recompute_impacted_groups_only,
+full_rebuild_if_required,
+strict_fail_on_conflict.
+34.6 Incremental Data Capture Support
+The SDK should be able to consume incremental changes from table or file systems where available. Common open table formats already support incremental patterns:
+Delta Lake documents MERGE for upserts, along with inserts, updates, and deletes, and also documents Change Data Feed and schema tracking support for streaming reads. 
+Apache Hudi documents incremental processing, incremental write operations, upsert semantics, and indexing around record key plus partition path for efficient change application. 
+Apache Iceberg documents incremental reads using snapshot ids and changelog-style metadata for tracked changes, while also noting that append snapshots are the primary supported streaming source pattern by default. 
+34.7 Reuse-First Requirement for Incremental Tables
+The SDK shall not reinvent lakehouse storage semantics. Where the enterprise environment supports them, the SDK should reuse:
+Delta Lake for merge/upsert and change-data workflows,
+Apache Hudi for incremental write and incremental query patterns,
+Apache Iceberg for snapshot-based incremental reads and changelog-oriented workflows.
+The SDK’s custom work shall focus on regulatory lineage, affected-scope detection, rerun planning, reconciliation, and business-rule correctness rather than reimplementing table-format behavior. 
+======================================================================
+35. RERUNABLE AGGREGATION REQUIREMENTS
+35.1 Objective
+The SDK shall support rerunnable aggregation so that when data is extended or corrected, aggregation logic can be reapplied deterministically to only the impacted scope where methodology allows, or fully rebuilt where required by policy.
+35.2 Rerun Modes
+The SDK shall support:
+full rerun,
+partition rerun,
+affected-group rerun,
+affected-window rerun,
+affected-cohort rerun,
+affected-spell rerun,
+dry-run rerun planning mode.
+35.3 Affected Scope Detection
+The SDK shall be able to identify what must be recomputed based on:
+new partitions,
+changed partitions,
+changed keys,
+changed event dates,
+changed reporting periods,
+changed join mappings,
+changed hierarchy assignments,
+changed subsegment assignments,
+changed spell boundaries,
+changed compression grouping state.
+35.4 Aggregation Dependency Graph
+The SDK shall maintain enough metadata to determine which downstream aggregates depend on which upstream datasets and rules. This dependency graph shall drive rerun planning.
+35.5 Incremental Aggregation Strategy
+The SDK shall support a reuse-first incremental aggregation strategy:
+detect changed source slices,
+identify impacted aggregation groups,
+recompute only affected groups or partitions where valid,
+merge refreshed aggregate outputs back into target dataset,
+reconcile refreshed outputs against source changes,
+persist lineage of old and new aggregate versions.
+35.6 Aggregation Versioning
+Each aggregate output shall carry:
+aggregate_dataset_version_id,
+aggregation_rule_id,
+source_version_refs,
+rerun_mode,
+rerun_timestamp,
+rerun_reason,
+superseded_version_ref where applicable.
+35.7 Safety Controls
+The SDK must allow configuration to force full recomputation when:
+aggregation logic changed,
+grouping definition changed,
+join rules changed materially,
+null handling changed materially,
+business rule changes invalidate partial rerun safety.
+======================================================================
+36. RERUNABLE COMPRESSION REQUIREMENTS
+36.1 Objective
+The SDK shall support rerunnable compression so that compressed modeling datasets with sample_weight or freq_weight can be extended and refreshed when new data arrives, corrections occur, or compression rules change.
+36.2 Compression Rerun Modes
+The SDK shall support:
+full recompression,
+partition recompression,
+affected-group recompression,
+incremental append compression,
+incremental upsert compression,
+dry-run impacted-group planning.
+36.3 Compression Dependency Requirements
+Compression metadata must track:
+compression_rule_id,
+grouping columns,
+target handling logic,
+weight column definition,
+source dataset version refs,
+source partitions used,
+source row counts,
+compressed row counts,
+reconciliation refs.
+36.4 Incremental Compression Strategy
+When new data is appended or changed, the SDK shall:
+detect impacted compression groups,
+recompute group-level compressed rows for those groups,
+replace or merge affected compressed groups only where safe,
+update weights and reconciliation totals,
+persist old and new compression lineage.
+36.5 Compression Safety Controls
+The SDK must force full recompression when:
+compression grouping columns changed,
+target derivation logic changed,
+feature transformations feeding compression changed,
+weight semantics changed,
+prior compressed groups cannot be safely reconciled.
+36.6 Compression Audit Outputs
+Every compression rerun shall output:
+old compressed row count,
+new compressed row count,
+old total weight,
+new total weight,
+delta summary,
+affected groups,
+reconciliation result,
+lineage references.
+======================================================================
+37. INCREMENTAL PROCESSING CONTROL MODEL
+37.1 Watermarks and Checkpoints
+The SDK shall support incremental processing checkpoints such as:
+last_processed_business_date,
+last_processed_reporting_date,
+last_processed_event_timestamp,
+last_processed_snapshot_id,
+last_processed_commit_id,
+last_processed_batch_id.
+37.2 Extension Journal
+The SDK shall maintain an extension journal capturing:
+extension_batch_id,
+arrival_timestamp,
+source dataset refs,
+extension type,
+affected partitions,
+affected keys,
+affected reporting periods,
+rerun actions triggered,
+reconciliation outcome,
+operator or calling context.
+37.3 Idempotency
+Incremental extension and rerun operations must be idempotent where technically feasible. Reprocessing the same extension batch should not create duplicate outputs if the same batch id or commit id has already been applied.
+37.4 Late-Arriving Data Handling
+The SDK shall support explicit policy for late-arriving data, including:
+ignore_if_out_of_scope,
+append_and_flag,
+rebuild_affected_periods,
+rebuild_affected_groups,
+full_rebuild.
+37.5 Historical Restatement Handling
+The SDK shall support controlled restatement flows for corrected historical data, with explicit lineage linking old and new outputs.
+======================================================================
+38. CONFIGURATION REQUIREMENTS FOR EXTENSION AND RERUN
+The SDK configuration model shall include additional sections for:
+extension,
+incremental,
+watermarks,
+rerun_policy,
+lineage_policy,
+checkpointing,
+affected_scope_rules,
+restatement_policy.
+Suggested fields include:
+extension.mode
+extension.key_columns
+extension.partition_columns
+extension.watermark_column
+extension.commit_id_column
+extension.batch_id_column
+extension.allow_late_arrivals
+extension.late_arrival_policy
+extension.restatement_policy
+rerun_policy.default_mode
+rerun_policy.force_full_on_rule_change
+rerun_policy.force_full_on_join_change
+rerun_policy.force_full_on_schema_break
+rerun_policy.enable_affected_group_rerun
+rerun_policy.enable_partition_rerun
+lineage_policy.trace_level
+lineage_policy.persist_extension_journal
+lineage_policy.persist_rerun_journal
+checkpointing.store_path
+checkpointing.store_backend
+======================================================================
+39. OUTPUT ARTIFACTS FOR LINEAGE, EXTENSION, AND RERUN
+Each relevant run shall be able to produce:
+lineage_manifest.json,
+dataset_dependency_map.parquet or json,
+extension_journal.parquet or json,
+rerun_journal.parquet or json,
+affected_scope_report.json,
+aggregation_rerun_report.json,
+compression_rerun_report.json,
+checkpoint_state.json,
+reconciliation_after_extension.json.
+======================================================================
+40. ACCEPTANCE CRITERIA FOR THIS ADDENDUM
+The SDK shall satisfy this addendum when all of the following are true:
+40.1 It can record lineage across source, transformation, aggregation, compression, extension, and rerun layers.
+40.2 It can support incremental data extension without always forcing full recomputation.
+40.3 It can identify impacted partitions, groups, windows, or compressed states for rerun planning.
+40.4 It can rerun aggregation and compression deterministically for affected scope where safe.
+40.5 It can force full rebuild when rule changes make partial rerun unsafe.
+40.6 It can persist extension and rerun journals with reconciliation and lineage references.
+40.7 It can interoperate, where available, with existing incremental table technologies such as Delta Lake, Apache Hudi, or Apache Iceberg rather than reinventing those mechanics. 
+======================================================================
+41. POSITIONING STATEMENT
+The Data Prep SDK shall support not only static one-off data preparation, but also lineage-aware, extension-aware, rerunnable data preparation suitable for incremental regulatory data flows. Its core value is not merely transforming data once, but safely extending, tracing, reconciling, and selectively recomputing downstream aggregates and compressed modeling datasets as new or corrected data arrives.
+If you want, I can now merge this addendum directly into the full URD and reprint one single consolidated master URD in copiable text format.
+DATA PREP SDK
+URD ADDENDUM
+DATA VERSION CONTROL, SNAPSHOT MANAGEMENT, VERSION-AWARE LINEAGE, AND REPRODUCIBLE RERUNS
+
+======================================================================
+42. DATA VERSION CONTROL REQUIREMENTS
+======================================================================
+
+42.1 Objective
+
+The SDK shall support data version control as a first-class capability so that every source dataset, intermediate dataset, prepared dataset, aggregate table, compressed modeling dataset, extension batch, and rerun can be reproduced, compared, audited, and restored against a known version reference.
+
+Data version control is mandatory because regulatory model development requires:
+deterministic reproduction of prior datasets,
+repeatable validation replication,
+explanation of changes between model runs,
+controlled handling of incremental extension,
+safe rerun of aggregation and compression,
+and robust linkage between code version, config version, and data version.
+
+42.2 Reuse-First Requirement
+
+The SDK shall be version-control-aware, but it shall not reinvent a general-purpose data version control engine.
+
+Where possible, the SDK should integrate with mature open-source technologies such as:
+DVC for Git-linked data and experiment versioning,
+lakeFS for Git-like versioning over object storage,
+Delta Lake / Apache Hudi / Apache Iceberg for versioned or snapshot-based table workflows,
+Dolt for SQL-native version-controlled tabular data.
+
+DVC describes itself as an open-source version control system for data science and machine learning with Git-like handling of data, models, and experiments.
+lakeFS describes itself as an open-source tool that transforms object storage into a Git-like repository for atomic and versioned data lake operations.
+Dolt describes itself as a MySQL-compatible version-controlled database with Git-like operations and SQL exposure for commits, branches, rollback, and as-of queries.
+Pachyderm also provides immutable data lineage and data versioning, but it is more pipeline-platform oriented and should be treated as optional rather than the default requirement.
+([Sources: DVC, lakeFS, Dolt, Pachyderm])
+
+42.3 Design Principle
+
+The SDK must separate:
+version-control engine responsibilities,
+from
+regulatory data-prep responsibilities.
+
+Version-control engine responsibilities include:
+snapshotting,
+branching,
+tagging,
+commit history,
+data object hashing,
+change capture at storage level,
+rollback and checkout.
+
+SDK responsibilities include:
+capturing version references in manifests,
+binding runs to data versions,
+comparing dataset versions,
+detecting impacted downstream scope,
+reconciling changes,
+tracking regulatory lineage,
+managing rerun and extension policies,
+and exposing version-aware interfaces to SDK/API/MCP callers.
+
+======================================================================
+43. SUPPORTED VERSION CONTROL MODES
+======================================================================
+
+43.1 Project-Scoped Data Versioning
+
+The SDK shall support project-scoped data version references where a data-prep run is bound to:
+source data version,
+mapping-table version,
+hierarchy version,
+config version,
+code version,
+and output dataset version.
+
+43.2 Dataset Snapshot Versioning
+
+The SDK shall support version references for:
+raw input datasets,
+standardized datasets,
+intermediate datasets,
+prepared output datasets,
+aggregate outputs,
+compressed outputs,
+validation extracts,
+and extension batches.
+
+43.3 Partition Versioning
+
+The SDK shall support partition-aware version references so that a dataset version may be composed from:
+partition identifiers,
+partition hashes,
+partition snapshot ids,
+partition load timestamps,
+partition commit references.
+
+43.4 Incremental Versioning
+
+The SDK shall support incremental versioning for:
+newly appended periods,
+late-arriving records,
+upserts,
+restated historical records,
+replaced partitions,
+changed hierarchy mappings,
+changed segment assignments.
+
+43.5 Branching and Promotion Support
+
+Where the underlying version-control engine supports it, the SDK should support environments or branches such as:
+development,
+validation,
+uat,
+production,
+scenario branch,
+backfill branch,
+restatement branch.
+
+The SDK itself does not need to implement branching mechanics, but it must be able to store and consume branch references from the versioning layer.
+
+======================================================================
+44. VERSION-CONTROL TECHNOLOGY STRATEGY
+======================================================================
+
+44.1 DVC Integration Mode
+
+If the team uses repository-centric data science workflows, the SDK should support optional integration with DVC.
+
+Recommended DVC use cases:
+small to medium project-scoped datasets,
+model-development datasets tied closely to Git repos,
+experiment-style workflows,
+local or notebook-centric workflows,
+artifact version tracking alongside code.
+
+In DVC mode, the SDK should capture:
+dvc-tracked path,
+dvc hash or object reference where available,
+git commit id,
+git branch or tag,
+remote storage reference,
+run manifest linkage.
+
+44.2 lakeFS Integration Mode
+
+If the enterprise uses S3-compatible object storage or a data-lake pattern, the SDK should support optional integration with lakeFS.
+
+Recommended lakeFS use cases:
+large object-store datasets,
+multi-user enterprise storage,
+branch-and-merge style data operations,
+versioned snapshots of raw, intermediate, and prepared datasets,
+regulatory reruns requiring snapshot pinning.
+
+In lakeFS mode, the SDK should capture:
+repository name,
+branch name,
+commit id,
+tag if used,
+object path,
+dataset logical name,
+versioned URI,
+promotion / merge lineage where applicable.
+
+44.3 Table-Format Versioning Mode
+
+Where data is managed as analytical tables, the SDK should support integration with:
+Delta Lake,
+Apache Hudi,
+Apache Iceberg,
+or similar versioned table formats where available.
+
+Recommended use cases:
+incremental ETL,
+upserts,
+slowly changing historical corrections,
+partition replacement,
+snapshot-based reruns,
+change data workflows.
+
+In this mode, the SDK should capture:
+table identifier,
+snapshot id,
+commit version,
+watermark,
+changed partitions,
+change feed batch reference,
+version timestamp.
+
+44.4 Dolt Mode
+
+If the managed dataset is strongly relational and SQL-native versioning is preferred, the SDK should support optional integration with Dolt.
+
+Recommended use cases:
+smaller structured tabular stores,
+SQL-first audit workflows,
+branchable lookup tables,
+versioned business mappings,
+controlled manual data review and compare operations.
+
+In Dolt mode, the SDK should capture:
+database version reference,
+branch,
+commit hash,
+table name,
+as-of query reference,
+schema version reference.
+
+44.5 Default Recommendation
+
+For enterprise object-storage and regulatory data-prep workflows, the preferred default architecture is:
+
+lakeFS or table-format versioning for data,
+plus
+SDK-native manifests, lineage, and reconciliation,
+plus
+Git versioning for code and config.
+
+For smaller project-level or local modeling datasets, DVC can be added as a lighter project-scoped version-control layer.
+
+======================================================================
+45. SDK-NATIVE VERSION METADATA REQUIREMENTS
+======================================================================
+
+45.1 Mandatory Version Metadata Fields
+
+Every material dataset handled by the SDK shall have version metadata including at minimum:
+
+dataset_id,
+dataset_logical_name,
+dataset_version_id,
+dataset_version_type,
+parent_dataset_version_ids,
+source_system,
+storage_uri,
+storage_engine_type,
+version_engine_type,
+version_reference,
+snapshot_reference,
+branch_reference if applicable,
+tag_reference if applicable,
+commit_reference if applicable,
+schema_signature,
+partition_spec,
+created_timestamp,
+created_by_run_id,
+created_by_step_id.
+
+45.2 Version Engine Types
+
+The SDK shall support version_engine_type values such as:
+
+none,
+manual_snapshot,
+git_dvc,
+lakefs,
+delta,
+hudi,
+iceberg,
+dolt,
+custom.
+
+45.3 Version Reference Normalization
+
+The SDK shall normalize version references so that downstream logic can work consistently even if the underlying engine differs.
+
+The normalized version contract should support fields like:
+
+engine_type,
+object_name,
+branch,
+commit_or_snapshot_id,
+tag,
+logical_path,
+physical_path,
+time_travel_reference,
+is_mutable_reference,
+is_immutable_reference.
+
+======================================================================
+46. VERSION-AWARE LINEAGE REQUIREMENTS
+======================================================================
+
+46.1 Versioned Lineage
+
+Lineage shall not point only to dataset names. It must point to versioned datasets.
+
+Every lineage record shall bind:
+input dataset version,
+output dataset version,
+transformation step,
+config version,
+code version,
+and run id.
+
+46.2 Versioned Pre-Image
+
+Pre-image records for aggregation and compression must include source version references so that a historical aggregate or compressed row can be reconstructed against the exact source snapshot used at that time.
+
+46.3 Versioned Extension Lineage
+
+When new data extends an existing dataset, the lineage model shall record:
+base version,
+extension batch version,
+resulting version,
+affected downstream versions,
+superseded versions where applicable.
+
+46.4 Versioned Rerun Lineage
+
+When reruns occur, the lineage must record:
+prior output version,
+new output version,
+rerun mode,
+rerun reason,
+whether the rerun was full or partial,
+affected scope,
+and whether the output supersedes the previous version.
+
+======================================================================
+47. SNAPSHOT, TAGGING, AND RELEASE REQUIREMENTS
+======================================================================
+
+47.1 Snapshot Support
+
+The SDK shall support immutable snapshot references for:
+raw source extracts,
+prepared input layers,
+aggregate layers,
+compressed modeling layers,
+validation handoff extracts,
+production release datasets.
+
+47.2 Tagging Support
+
+The SDK should support version tagging for important milestones such as:
+model_dev_baseline,
+validation_submission,
+committee_submission,
+parallel_run_start,
+parallel_run_end,
+production_release,
+restatement_release,
+audit_reproduction_pack.
+
+47.3 Release Bundles
+
+The SDK shall support creation of a release bundle manifest that binds together:
+
+code version,
+config version,
+input dataset versions,
+output dataset versions,
+validation dataset versions,
+run id,
+approval or release tag,
+fingerprints,
+reconciliation summaries.
+
+======================================================================
+48. DATA VERSION COMPARE REQUIREMENTS
+======================================================================
+
+48.1 Compare Capability
+
+The SDK shall support comparing two dataset versions at minimum for:
+schema differences,
+row count differences,
+partition differences,
+control total differences,
+key-coverage differences,
+selected metric differences,
+aggregation result differences,
+compression result differences.
+
+48.2 Compare Output
+
+A version compare report should contain:
+base version reference,
+compare version reference,
+schema delta,
+row count delta,
+partition delta,
+metric delta,
+changed keys summary,
+affected downstream scope estimate,
+reconciliation note,
+materiality flags.
+
+48.3 Regulatory Compare Use Cases
+
+The compare function must support:
+explaining restatements,
+explaining late-arriving data impact,
+explaining model dataset drift caused by source revisions,
+supporting validation replication,
+supporting committee or audit explanation.
+
+======================================================================
+49. TIME-TRAVEL AND REPRODUCTION REQUIREMENTS
+======================================================================
+
+49.1 As-Of Reproduction
+
+The SDK shall support reproducing a prepared dataset or rerun “as of” a specific version reference, snapshot reference, or tagged release.
+
+49.2 Historical Replay
+
+The SDK should support replaying:
+the exact source version,
+the exact config version,
+the exact transformation sequence,
+and the exact aggregation/compression logic
+used in a historical run.
+
+49.3 Immutable Production Reference
+
+Production or regulatory release outputs should always point to immutable version references, not mutable paths only.
+
+======================================================================
+50. VERSION-AWARE EXTENSION AND INCREMENTAL PROCESSING
+======================================================================
+
+50.1 Versioned Extension Journal
+
+The extension journal shall capture:
+extension_batch_id,
+base_dataset_version,
+incoming_dataset_version,
+result_dataset_version,
+extension_mode,
+affected_partitions,
+affected_keys,
+affected_windows,
+affected_aggregates,
+affected_compressed_groups,
+reconciliation_result,
+operator_context.
+
+50.2 Checkpoint and Watermark Binding
+
+Watermarks and checkpoints must be tied to dataset versions, not just raw timestamps.
+
+50.3 Late-Arrival Handling
+
+Late-arriving data shall produce a new version reference and must not silently overwrite historical reproducibility.
+
+50.4 Restatement Handling
+
+Historical restatements must create new versions and preserve lineage to the superseded versions.
+
+======================================================================
+51. VERSION-AWARE AGGREGATION REQUIREMENTS
+======================================================================
+
+51.1 Versioned Aggregates
+
+Every aggregate output shall carry:
+aggregate_dataset_id,
+aggregate_dataset_version_id,
+source_dataset_version_refs,
+aggregation_rule_id,
+rerun_mode,
+superseded_version_ref if applicable,
+release tag if applicable.
+
+51.2 Rebuild Policies
+
+The SDK shall support policies to determine whether a new source version triggers:
+no rebuild,
+affected-group rebuild,
+partition rebuild,
+full rebuild.
+
+51.3 Aggregate Compare
+
+The SDK shall support comparing aggregate outputs across versions to explain:
+changed row counts,
+changed control totals,
+changed group values,
+newly introduced or removed groups.
+
+======================================================================
+52. VERSION-AWARE COMPRESSION REQUIREMENTS
+======================================================================
+
+52.1 Versioned Compression Outputs
+
+Every compressed dataset shall carry:
+compressed_dataset_id,
+compressed_dataset_version_id,
+source_dataset_version_refs,
+compression_rule_id,
+grouping state signature,
+weight definition,
+superseded_version_ref if applicable.
+
+52.2 Compression Reproducibility
+
+A historical compressed dataset must be reproducible from:
+the exact source dataset version,
+the exact feature state version,
+the exact compression rule version,
+and the exact grouping definition.
+
+52.3 Compression Compare
+
+The SDK shall support comparing compressed outputs across versions for:
+row count difference,
+total weight difference,
+group count difference,
+changed compressed groups,
+target distribution changes where applicable.
+
+======================================================================
+53. VERSION CONTROL CONFIGURATION REQUIREMENTS
+======================================================================
+
+The SDK configuration model shall include a dedicated version_control section.
+
+Suggested fields include:
+
+version_control.enabled
+version_control.engine_type
+version_control.mode
+version_control.repo_or_table_name
+version_control.branch
+version_control.tag_on_release
+version_control.capture_commit_reference
+version_control.capture_snapshot_reference
+version_control.require_immutable_release_reference
+version_control.compare_on_extension
+version_control.compare_on_rerun
+version_control.persist_version_manifest
+version_control.persist_compare_report
+version_control.release_tag_pattern
+version_control.as_of_reference
+version_control.fail_if_version_missing
+version_control.supersede_policy
+
+Suggested additional top-level config sections:
+version_control
+release_management
+time_travel
+compare_policy
+
+======================================================================
+54. OUTPUT ARTIFACTS FOR VERSION CONTROL
+======================================================================
+
+Each relevant run shall be able to produce:
+
+version_manifest.json,
+dataset_version_registry.parquet or json,
+release_bundle_manifest.json,
+version_compare_report.json,
+as_of_reproduction_manifest.json,
+superseded_version_map.json,
+version_aware_lineage_manifest.json,
+aggregate_version_report.json,
+compression_version_report.json,
+extension_version_journal.json.
+
+======================================================================
+55. ACCEPTANCE CRITERIA FOR DATA VERSION CONTROL
+======================================================================
+
+The SDK shall satisfy the data version control requirement when all of the following are true:
+
+55.1 It can bind every material run to explicit data version references.
+
+55.2 It can support immutable snapshot or version references for regulatory reproduction.
+
+55.3 It can compare data versions and summarize differences.
+
+55.4 It can preserve version-aware lineage for aggregation, compression, extension, and rerun flows.
+
+55.5 It can interoperate with at least one mature open-source data versioning approach such as DVC, lakeFS, versioned table formats, or Dolt, instead of reinventing the version-control engine.
+
+55.6 It can create release-ready manifests that bind code version, config version, and data version together.
+
+======================================================================
+56. POSITIONING STATEMENT
+======================================================================
+
+The Data Prep SDK shall be version-aware as well as lineage-aware. It must not only prepare and transform data, but also bind each output to explicit, reproducible, and comparable data versions so that incremental extension, reruns, aggregation refresh, compression refresh, validation replication, and regulatory audit can all be performed against controlled historical states.

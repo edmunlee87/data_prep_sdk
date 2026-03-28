@@ -1,0 +1,63 @@
+# Minimal pipeline config for data-prep-sdk
+# Run with: dataprep run --config examples/pipeline.yaml
+# Or in Python: cfg = load_config("examples/pipeline.yaml")
+#
+# Required sections: project, output
+# All other sections default to safe, no-op values.
+
+project:
+  name: my_project
+  environment: development
+  team: analytics
+
+run:
+  backend: pandas          # 'pandas' or 'spark'
+  dry_run: false
+
+input:
+  sources:
+    - name: transactions
+      uri: data/transactions.csv
+      format: csv            # csv | parquet | json | delta
+
+schema_:
+  columns:
+    - name: account_id
+      dtype: str
+      nullable: false
+    - name: amount
+      dtype: float
+      nullable: false
+    - name: transaction_date
+      dtype: datetime
+      nullable: false
+
+grain:
+  entity_keys: [account_id, transaction_date]
+  period_column: transaction_date
+  frequency: MS              # month-start
+
+aggregations:
+  groupby_keys: [account_id]
+  rules:
+    - source_column: amount
+      output_column: total_amount
+      function: sum
+    - source_column: amount
+      output_column: txn_count
+      function: count
+
+validation:
+  enabled: true
+  fail_on_error: false       # warn only in dev
+
+compression:
+  enabled: false             # enable for model-ready datasets
+
+lineage:
+  trace_level: standard      # minimal | standard | full
+  persist_step_logs: true
+
+output:
+  base_uri: output/my_project
+  format: parquet
